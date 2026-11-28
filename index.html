@@ -422,6 +422,16 @@
       @media (min-width: 560px) { .photo-btn { width: auto; } }
       .photo-btn:active { opacity: 0.85; }
       .photo-btn svg { flex: none; }
+      /* The file input itself covers the whole button (opacity 0, full size) so a
+         tap lands directly on the input. iOS Safari often refuses to open the
+         camera / photo picker for an input hidden with clip, 1px size or
+         display:none, or reached only through a label's "for" — a direct tap
+         on a rendered input is the reliable path on iPhone. */
+      .photo-picker { position: relative; overflow: hidden; }
+      .photo-input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; font-size: 16px; }
+      .photo-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+      .photo-btn-secondary { background: #0a0a0a; box-shadow: none; }
+      @media (max-width: 559px) { .photo-btns .photo-btn { width: 100%; } }
       .photo-status { font-size: 0.88rem; color: var(--ink-2); margin: 10px 0 0; }
       .photo-status strong { color: var(--ink); }
       .photo-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
@@ -744,17 +754,21 @@
         <div class="panel">
           <div class="example-note">Example: <strong>pink Jordan 1 Mid</strong> — $65 base, Used-Good, 1–2 years, Popular, no box.</div>
 
-          <details class="disclosure more-options" style="margin-top:0;margin-bottom:18px;">
-            <summary>Optional — add a photo &amp; Advanced Search</summary>
-            <div class="disclosure-body" style="padding-top:14px;">
           <div class="photo-box">
             <h3>Add a photo of your pair</h3>
-            <p>Got the pair in front of you? Take a photo or pick one from your library, and keep it next to your estimate while you price it. Your photo stays on your device, in your browser — it is not uploaded to a server.</p>
-            <label class="photo-btn" for="e-photo-input">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.5" stroke="currentColor" stroke-width="1.8"/></svg>
-              Take a photo / Upload a photo
-            </label>
-            <input id="e-photo-input" type="file" accept="image/*" capture="environment" class="visually-hidden" />
+            <p>Got the pair in front of you? Take a photo with your camera or pick one from your library, and keep it next to your estimate while you price it. Your photo stays on your device, in your browser — it is not uploaded to a server.</p>
+            <div class="photo-btns">
+              <label class="photo-btn photo-picker">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.5" stroke="currentColor" stroke-width="1.8"/></svg>
+                Take a photo
+                <input id="e-photo-input" type="file" accept="image/*" capture="environment" class="photo-input" aria-label="Take a photo of your pair with the camera" />
+              </label>
+              <label class="photo-btn photo-picker photo-btn-secondary">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="M4 18l5.5-5.5 3 3L17 11l3 3.5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+                Pick from library
+                <input id="e-photo-input-library" type="file" accept="image/*" class="photo-input" aria-label="Pick a photo of your pair from your photo library" />
+              </label>
+            </div>
             <p class="photo-status" id="e-photo-status" hidden></p>
             <div class="photo-actions" id="e-photo-actions" hidden>
               <button type="button" class="photo-action-btn" id="e-photo-replace">Replace photo</button>
@@ -839,8 +853,6 @@
               <p class="reverse-note">Opens in a new tab. You will need to upload the same photo there yourself — this site does not send your photo anywhere.</p>
             </div>
           </div>
-            </div>
-          </details>
 
           <div class="fields">
             <div class="field">
@@ -1887,6 +1899,7 @@
          every field before anything feeds into the estimator. */
       var photoUrl = null;
       var photoInput = document.getElementById("e-photo-input");
+      var photoLibraryInput = document.getElementById("e-photo-input-library");
       var photoStatus = document.getElementById("e-photo-status");
       var photoActions = document.getElementById("e-photo-actions");
       var photoCard = document.getElementById("e-photo-card");
@@ -1900,6 +1913,7 @@
       function clearPhoto() {
         if (photoUrl) { URL.revokeObjectURL(photoUrl); photoUrl = null; }
         photoInput.value = "";
+        if (photoLibraryInput) photoLibraryInput.value = "";
         photoPreview.removeAttribute("src");
         photoCard.hidden = true;
         photoStatus.hidden = true;
@@ -1911,13 +1925,27 @@
         advSuggestion.hidden = true;
         advSuggestion.innerHTML = "";
       }
-      photoInput.addEventListener("change", function () {
-        var file = photoInput.files && photoInput.files[0];
+      function handlePhotoFile(file, sourceInput) {
         if (!file) return;
-        if (photoUrl) URL.revokeObjectURL(photoUrl);
-        photoUrl = URL.createObjectURL(file);
-        photoPreview.src = photoUrl;
-        photoName.textContent = file.name || "Your photo";
+        if (photoUrl) { URL.revokeObjectURL(photoUrl); photoUrl = null; }
+        photoPreview.onerror = function () {
+          /* Fallback for formats an object URL won't render in this browser
+             (e.g. some camera photos): read the file as a data URL instead. */
+          photoPreview.onerror = null;
+          var reader = new FileReader();
+          reader.onload = function () { photoPreview.src = reader.result; };
+          reader.readAsDataURL(file);
+        };
+        try {
+          photoUrl = URL.createObjectURL(file);
+          photoPreview.src = photoUrl;
+        } catch (e) {
+          photoPreview.onerror = null;
+          var reader = new FileReader();
+          reader.onload = function () { photoPreview.src = reader.result; };
+          reader.readAsDataURL(file);
+        }
+        photoName.textContent = file.name || "Photo from your camera";
         photoCard.hidden = false;
         estLayout.classList.add("has-photo");
         photoStatus.innerHTML = "<strong>Photo added.</strong> It is only shown here, on your device — now use Advanced Search below to confirm the pair, or just price it with the fields underneath.";
@@ -1927,8 +1955,21 @@
         advForm.hidden = false;
         advSuggestion.hidden = true;
         advSuggestion.innerHTML = "";
+        /* Reset the other input so picking the same file again still fires change */
+        if (sourceInput === photoInput && photoLibraryInput) photoLibraryInput.value = "";
+        if (sourceInput === photoLibraryInput) photoInput.value = "";
+      }
+      photoInput.addEventListener("change", function () {
+        handlePhotoFile(photoInput.files && photoInput.files[0], photoInput);
       });
-      document.getElementById("e-photo-replace").addEventListener("click", function () { photoInput.click(); });
+      if (photoLibraryInput) {
+        photoLibraryInput.addEventListener("change", function () {
+          handlePhotoFile(photoLibraryInput.files && photoLibraryInput.files[0], photoLibraryInput);
+        });
+      }
+      /* Replace re-opens the no-capture input: on iPhone that sheet offers
+         Take Photo, Photo Library and Choose File in one place. */
+      document.getElementById("e-photo-replace").addEventListener("click", function () { (photoLibraryInput || photoInput).click(); });
       document.getElementById("e-photo-remove").addEventListener("click", clearPhoto);
 
       /* ---------- Freemium: 3 free Advanced Searches per month ----------
